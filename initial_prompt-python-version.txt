@@ -1,0 +1,9 @@
+I want you to generate a single file Python CLI program that reads a JSON file, sorts all object keys, and prints the result.
+
+# Requirements
+
+- Support user help information by parsing command line flags and responding to '-h' or '--help' by printing usage info and exiting.
+- A single command argument should be provided by the user specifying a file to sort. An error message should be printed if the argument is not provided, usage information should be shown, and the program should exit with status 1.
+- Any message to the program user that is not part of the result should be printed to stderr.
+- The result of sorting should be printed to stdout.
+- Any failures to parse the input JSON should be printed to stderr and the program should exit with status 2.

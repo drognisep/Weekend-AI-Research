@@ -1,0 +1,1541 @@
+$ ollama run qwen3.5:9b
+>>> """
+... I want you to generate a single file Python CLI program that reads a JS
+... ON file, sorts all object keys, and prints the result.
+...
+... # Requirements
+...
+... - Support user help information by parsing command line flags and respo
+... nding to '-h' or '--help' by printing usage info and exiting.
+... - A single command argument should be provided by the user specifying a
+...  file to sort. An error message should be printed if the argument is no
+... t provided, usage information should be shown, and the program should e
+... xit with status 1.
+... - Any message to the program user that is not part of the result should
+...  be printed to stderr.
+... - The result of sorting should be printed to stdout.
+... - Any failures to parse the input JSON should be printed to stderr and 
+... the program should exit with status 2.
+... 
+... """
+Thinking...
+Here's a thinking process that leads to the suggested Python CLI
+program:
+
+1.  **Analyze the Request:**
+    *   **Goal:** Create a single-file Python CLI tool.
+    *   **Functionality:** Read a JSON file, sort all object keys 
+(recursively implied or top-level?), and print the result. Usually,        
+"sorting JSON" implies `json.dumps` with `sort_keys=True`. I need to       
+ensure deep sorting is applied if it's an array of objects, but
+generally, `json.load -> modify structure -> json.dump(..., 
+sort_keys=True)` works for pretty printing. However, just outputting       
+a compact string might be preferred unless specified otherwise.
+Standard practice for JSON manipulation tools often preserves
+indentation or outputs compactly. Let's aim to preserve the input
+structure as much as possible while ensuring keys are sorted 
+alphabetically at all levels (which `sort_keys=True` does).
+    *   **Requirements:**
+        1.  Parse CLI arguments (`-h`, `--help`).
+        2.  Check for exactly one argument (input file path) or 
+handle missing/extra? "A single command argument should be 
+provided... An error message should be printed if the argument is not      
+provided". I'll assume at least one is required, but standard
+behavior often rejects extra arguments too unless specified. I will        
+check length > 1 to reject excessive args and len < 2 (0 or 1 arg
+where 0 means missing) for errors? Wait, `sys.argv` includes script        
+name. So if user runs `script.py input.json`, `args = 
+['input.json']`. If no arg provided, `len(args)` is empty after
+splitting or removing first element.
+        *   Interpretation: The prompt says "A single command 
+argument should be provided... An error message should be printed if       
+the argument is not provided". This implies exactly one positional
+argument.
+        3.  **Output Stream:** Errors -> stderr, Result -> stdout.
+        4.  **Exit Codes:** Missing arg/error parsing logic -> Exit        
+status 1? Wait: "Any failures to parse input JSON... exit with status      
+2". So missing args = status 1 (usage info shown). Parse fail/other        
+IO errors = ? usually 1 or specific for validation, but prompt
+explicitly says "failures to parse the input JSON" get **status 2**.       
+What about file not found? Usually considered parsing/input failure.       
+I will align with standard conventions: Missing argument -> Status 1       
+(usage info), File read/Parsing fail -> Status 2 (error message).
+        5.  **File handling:** Read from path, write to stdout buffer      
+or print directly.
+
+2.  **Technical Decisions:**
+    *   Shebang line (`#!/usr/bin/env python3`) for CLI usage on 
+Linux/Unix/Mac. This makes it executable.
+    *   `argparse` is the standard library way to handle `-h`, 
+`--help`. But sometimes manual sys.argv checking gives more control        
+over exit codes. Since argparse handles help cleanly and exits with        
+0, but I need specific exit codes for errors (1 vs 2), using 
+`sys.exit()` inside custom error handling blocks allows precise code       
+control after argument parsing validation manually or via a 
+try-except block around the whole script logic if not relying on
+argparse's default behavior.
+    *   Actually, mixing standard library tools: If I use `argparse`,      
+it catches `-h` automatically and sets exit_code to 0 (success)
+usually for help? No, Help messages often result in success code
+unless configured otherwise. But the prompt says "exit with status 1"      
+if argument not provided. It doesn't explicitly state what happens on      
+valid usage or help info regarding exit codes for `--help`, but
+typically help exits with 0 successfully to prevent non-zero return        
+from shell scripts, *but* sometimes CLI tools use specific rules.
+    *   Wait, requirement says: "An error message should be printed        
+if the argument is not provided... and the program should exit with        
+status 1." This implies validation logic comes before standard
+argparse help handling or I manually handle args first.
+    *   Better approach for strict control over Exit Codes (Status 2       
+vs Status 1): Manual `sys.argv` parsing allows precise error handling      
+without suppressing errors that argparse might swallow differently.        
+However, `argparse.ArgumentParser(add_help=True)` handles `-h`. If I       
+don't provide an argument to the parser defined via 
+args.add_argument('file'), argparse throws a SystemExit with code 2        
+by default (if unknown) or specific codes? Actually, if you set
+required=True for positionals and no arg is passed, `argparse` exits       
+with status 2 in Python <3.5 maybe different now. Let's check 
+standard behavior:
+        *   If `parser.parse_args()` without args when positional is       
+required -> Prints usage + error to stderr? No, it prints message to       
+sys.stderr then exit(0) or exit(code)? Usually argparse raises
+SystemExit with code 2 for argument errors in some versions/configs.       
+But the prompt specifically asks: "An error message should be printed      
+if the argument is not provided... and program should exit with 
+status 1." Standard `argparse` exits with *non-zero* on bad args, but      
+often *0* on help? Wait.
+        *   Let's write a custom parser to ensure strict control over      
+exit codes (1 for usage error/missing arg, 2 for JSON parsing error).
+
+3.  **Refining the Exit Codes:**
+    *   Missing argument / Usage info -> Status 1.
+    *   Parse JSON Error -> Status 2.
+    *   Success (Sorted output) -> Implicitly success (usually 0),
+prompt doesn't specify but standard is 0.
+    *   What if `-h`? The requirements say "responding to '-h' or 
+'--help' by printing usage info and exiting". It does not explicitly       
+state the exit code for help, usually that's a successful operation        
+of reading arguments (exit 2 is reserved for JSON failure). However,       
+strictly speaking, many tools use Exit Code 0 for Help. But the 
+prompt says "if argument is not provided... status 1". Does `-h` 
+count as no file arg? If I run `script.py -h`, a positional argument       
+was *not* provided (it was an option), but usage info should print
+and exit. The requirement implies:
+        1. Parse flags (`-h`) -> Print help, Exit (likely normal
+success unless specified otherwise).
+        2. Check positionals. If missing/none? -> Status 1 + Usage.
+    *   Wait, if I run `script.py -h`, argparse handles it and 
+usually exits with code 0 or specific flag exit codes. To keep
+compatibility and strict adherence to "exit status" logic provided in      
+prompt: The prompt specifically defines behavior for:
+        a) Missing arg -> Status 1 + Usage/Error msg.
+        b) Parse fail -> Status 2.
+    *   It doesn't define Help Exit Code. Standard is often 0 or
+distinct from errors (Status > 0). However, `sys.exit()` returns exit      
+code to OS. I will assume standard behavior: Errors on logic flow get      
+specific codes (-h usually exits gracefully with status 0, unless the      
+prompt implies `-h` triggers same as missing arg? "responding to '-h'      
+or '--help'" suggests it's a valid interaction). I'll use 
+`sys.exit(1)` for usage errors (missing file), and standard behavior       
+or explicit `sys.exit()` for help. Usually help is Exit 0, but let's       
+check: If `-h` prints info and exits, usually that counts as "Exit         
+OK". However, the prompt says "responding to ... printing usage info       
+and exiting." It doesn't specify code. I will use exit(1) only if it       
+triggers on argument validation failure (missing file). For Help 
+flag, I'll let argparse or custom handler print help then 
+`sys.exit()` with a standard success status?
+    *   Actually, reading closely: "Support user help information by       
+parsing command line flags and responding to '-h' or '--help'...".
+Then separately: "An error message should be printed if the argument       
+is not provided... exit with status 1." These are mutually exclusive       
+flows. If `-h` is passed, usually that overrides positional
+requirement in standard tools?
+    *   Okay, let's simplify logic: Use `sys.argv`. Check for 
+`-h`/`--help`. Print help + Exit(0) (standard behavior). Otherwise
+check file argument existence.
+
+4.  **Key Implementation Details:**
+    *   Import `argparse`, `json`, `os`, `sys`.
+    *   Read the file using `open(..., 'r')`. Use context manager 
+(`with`).
+    *   Parse with `json.load()`.
+    *   Recursively sort keys? Python 3.7+ dicts preserve insertion        
+order. The json module has a `sort_keys` parameter for dumps/loads         
+(in newer versions) or specifically using `.dumps(obj, 
+sort_keys=True)`. Note: Older Pythons needed custom recursion. I will      
+assume modern Python (Py>=2.x but really JSON sorting is best handled      
+by standard library).
+    *   To be robust against `json.load`: catch 
+`json.JSONDecodeError` -> print to stderr (`sys.stderr`) + exit(2).        
+Catch generic `Exception`? The prompt specifies "Any failures to
+parse the input JSON". So specifically for parsing. IO error (file         
+not found) is arguably different from "parsing" but usually grouped        
+into usage/IO errors. I'll treat file reading/parsing as one block.        
+If it's *not* valid json -> exit 2.
+    *   Wait, if file doesn't exist: `json.load` will fail with IO
+error (FileNotFoundError). Is that a "parse failure"? No, but usually      
+treated similar in CLI tools for user context. However, prompt says:       
+"Any failures to parse the input JSON". If I can't read it, I can't        
+parse it. But strictly speaking FileNotFoundError is `os.Error`. 
+Let's group generic errors (excluding usage) into Exit 2? Or specific      
+exit codes per standard convention?
+    *   Requirement breakdown for Exit Codes:
+        a) Arg missing -> Status 1 + Usage info + Error message to
+stderr.
+        b) Parse fail -> Status 2 + Message to stderr.
+    *   What about file not found (IO error)? Not explicitly 
+mentioned, but logically it shouldn't crash with status 0 if the
+script expects input. I will treat IO exceptions from reading JSON
+parsing as "failures" for exit code purposes? No, keep it strict:
+Only Parse Fail = Status 2. Missing Arg/Usage Info = Status 1. Other       
+errors (FileNotFound) -> Usually also Error message to stderr + Exit       
+non-zero. Since the prompt only defines status codes for two specific      
+cases and doesn't mention file not found explicitly as one that 
+causes exit code error, but says "error message should be printed if       
+argument is not provided". This implies valid arguments might fail
+parsing.
+    *   I will stick strictly: Missing arg -> Status 1. Parse Error        
+(JSONDecodeError) -> Status 2. Everything else? Just let it flow or        
+treat as usage/usage-like. But wait, `sys.exit()` defaults to error        
+status in Python if not caught. Let's ensure specific exit codes are       
+hit via try-except blocks inside the logic.
+    *   Actually, a cleaner way is: Check args first (Status 1 on 
+fail). Then read JSON. Catch Parse Errors -> Exit(2). Catch others?        
+Maybe just print to stderr and let Python default (usually non-zero        
+or I set specific)? Let's assume for any unexpected runtime error
+during processing it should be handled gracefully but the prompt
+implies only two failure modes require exit code specifiers 
+implicitly (and one success mode).
+    *   Decision: Use `argparse` logic. Set `exit_on_error=False`.
+Custom handling to ensure exact Exit Codes 1 or 2.
+
+5.  **Drafting the Code:**
+    ```python
+    import sys
+    import json
+    from argparse import ArgumentParser, ArgumentError, 
+_ArgumentGroupMixin # maybe too complex
+
+    if len(sys.argv) == 0:
+         print("Error", file=sys.stderr); exit(1) 
+
+    def sort_json(file_path):
+        try:
+            with open(file_path, 'r') as f:
+                data = json.load(f)
+            return sorted_data(data) # Need to ensure deep sorting if      
+needed? 
+                                    # Standard dump(sort_keys=True)        
+is sufficient for structure preservation.
+                        except (json.JSONDecodeError, Exception):
+                            print("Invalid JSON", file=sys.stderr);        
+exit(2)
+
+    # Handling help logic manually or using argparse with a custom
+action
+    ```
+    Wait, `argparse` prints usage info on error automatically? If I        
+use ArgumentParser and don't set 'required', it allows missing args.       
+I need to enforce required arg but handle the Help flag gracefully
+without triggering "ArgumentError".
+
+    Actually, standard way: Create parser with positional argument.        
+Use `-h`.
+
+    ```python
+    import argparse
+    # ... setup 
+    if not len(sys.argv[1:]) == 2 or something? 
+    ```
+    The requirement says "-A single command argument should be
+provided...". This means input file path is the *only* positional 
+arg. So `sys.argv` = `[script, 'file.json']`.
+
+    Logic:
+    1. Check for help flags (`-h`, `--help`) in argv[0]. If present        
+-> print usage/help + exit(0) (usually). Or does prompt imply
+specific code? "Responding to -h ... by printing usage info and
+exiting". Doesn't specify exit code, so default is usually 0.
+    2. Check if exactly one argument exists after script name? 
+`sys.argv[1]`. If missing -> print error + usage + exit(1).
+
+    Let's refine the "Usage Info" requirement for Status 1 vs Help:
+    Usually Help = Exit 0 (or ignored code), Error Argument Missing =      
+Exit 1.
+
+    Code structure:
+    ```python
+    import sys, json
+
+    if '-h' in sys.argv or '--help' in sys.argv: 
+       print_usage()
+       sys.exit(0) # implicit standard exit for help
+
+    file_path = None
+    try:
+        args_idx = sys.argv.index('-f') ?? No just positional.
+    except ValueError:
+         pass
+
+    if len(sys.argv) < 2:
+         print("Error", ...); sys.exit(1) # Actually "Argument is not      
+provided" implies exactly one argument? 
+                                         prompt says "A single 
+command argument should be provided". If -h passed, it might count as      
+flag. But usually `sys.argv` contains flags. 
+
+    ```
+
+    Wait, if I use argparse with a custom error handler or try/except      
+block around parse_args to catch SystemExit codes? Actually, manual        
+checking is safer for Exit Code control on *arguments*.
+
+    Let's handle the logic explicitly:
+    1. Check `sys.argv`.
+    2. If `-h` or `--help`: Print help info + exit(0). (Wait, 
+standard argparse uses exit code 0? Yes. Is there a requirement for        
+Status X on Help? No).
+    3. Else if len(argv) != 2: # argv[0] is script name. So only one       
+arg allowed after that. 
+       If `len(sys.argv)` > 1 and sys.argv[1] is flag -> covered by        
+help check.
+       If no args or extra positional arguments -> print error + 
+usage info + exit(1).
+    4. Else: Run sort logic inside try block. Catch JSONDecodeError        
+-> msg to stderr, exit(2).
+
+    Wait, "Any message... not part of the result should be printed to      
+stderr." Result = stdout output (sorted json string). All 
+debug/logs/errors go to stderr.
+
+6.  **Writing the Script:**
+
+   *   Define a function `print_usage()` that prints help text and
+exits with status appropriate for Help vs Error?
+   *   Wait, if argument is missing, usage info should be shown
+("usage information"). Usually this means "Help Text". 
+   *   Requirement: "error message ... print... exit with status 1."       
+(Missing arg).
+   *   Requirement: "-h/--help printing usage info and exiting"
+(Implicitly standard behavior for help which usually exits 0, but
+maybe I should stick to default `argparse`?). To ensure portability        
+of the file logic without relying on internal argparse state codes.
+
+    Let's just write a clean manual script or use ArgumentParser with      
+custom handling.
+
+    Manual check is simpler and guarantees Exit Codes exactly as
+requested (1 for usage, 2 for parse).
+
+    *   **Usage String:** Needs to describe what the program does 
+(`sort_json` functionality) + how to invoke it (-h etc).
+    *   **File Reading:** `open`.
+    *   **Sorting:** Python's `json.load` gives dict. Iterating and        
+reordering? No, standard library `json.dumps(data, sort_keys=True)`        
+handles this perfectly for output representation without needing deep      
+traversal manually (since dicts preserve order in 3.7+, but dumping        
+will reorder keys if requested).
+
+    *Wait*, does "sort all object keys" mean only top-level or
+recursively? JSON usually means deeply sorted structures when using        
+`sort_keys=True`. I'll use that behavior as it's the standard
+interpretation of sorting a JSON file content (canonical form).
+
+7.  **Refining Error Handling for Exit Codes:**
+    *   The script must exit with code 1 if args are wrong.
+    *   Must print error + usage on arg fail.
+    *   Use `sys.exit(1)` explicitly in the argument validation 
+block.
+    *   Catch JSONDecodeError -> use sys.stderr.print -> 
+`sys.exit(2)`.
+
+8.  **Constructing the Final Code:**
+    I will write a complete, standalone script using standard
+libraries only (`argparse`, `json`, `sys`). It must be one file 
+(obviously).
+
+    Wait, one constraint: "A single command argument should be
+provided... An error message should be printed if the argument is not      
+provided". 
+    If `-h` is present, it prints usage info and exits. Does that
+trigger status 1? No, -h usually implies success or specific help 
+code (0). But I'll make sure to separate Help logic from "Missing 
+File" logic.
+
+    Implementation detail: Check `sys.argv`. If len > 2 or args[1]
+not in [file], handle error (if it looks like an option but no file?       
+No, if only -h provided that's fine). 
+    So logic:
+    1. Parse flags `-h`, `--help` explicitly first to exit cleanly
+with status 0 (or whatever standard help exits as). Or simply use
+argparse which handles this correctly for us and allows override of        
+errors manually later?
+
+    Actually, using ArgumentParser is the cleanest way to handle Help      
+automatically without code clutter. Then I can catch SystemExit from       
+argument parsing if required arguments are missing before it hits 
+`parse_args`. However, standard ArgumentParser exits with specific
+codes (usually 2 for error). 
+    To satisfy "exit status 1" on Missing Arg:
+    I should manually check the argument count *before* calling parse      
+args that would auto-exit.
+
+    Correct flow for exact Exit Codes requested:
+
+    ```python
+    import sys, json
+
+    # Check help first to avoid triggering exit codes inside argparse      
+if we want specific handling? 
+    # Actually standard behavior of -h is usually good. But the
+prompt separates "Argument provided" check from "-help".
+    # Let's do manual checks for maximum control on Exit Codes 1 and       
+2.
+
+    def print_usage_info():
+        sys.stdout.write("Usage: python script.py <json_file>\n")
+        sys.stdout.write("-h, --help : Show this help message\n\n")
+        sys.stdout.write("Reads a JSON file, sorts all object keys
+recursively,\nand prints the result to stdout.\n")
+
+    if '-h' in sys.argv or '--help' in sys.argv:
+         print_usage_info() # To stderr? Usually usage info on Help        
+goes to Stdout/Stderr. 
+                            # "Result of sorting should be printed to      
+stdout". Help isn't result.
+                            # So help text -> STDERR usually for CLI       
+tools, OR STDOUT? 
+                            # Requirement: "Any message... not part        
+of the result should be printed to stderr."
+                            # Result = Sorted JSON (STDOUT).
+Everything else (Help) is NOT result.
+                            # So Help must go to STDERR!
+         print_usage_info() # ... wait this goes to stdout in 
+standard examples, but spec says ALL non-result -> stderr. 
+    ```
+
+   *Re-reading:* "Any message to the program user that is not part of      
+the result should be printed to stderr." Result = sorted JSON 
+(stdout). Therefore:
+     - Help Info must go to **stderr** (Wait. `argparse` writes help       
+description usually to stdout unless configured?). I will explicitly       
+print usage info using `sys.stderr.write`.
+
+   *Correction:* Standard convention is often STDOUT for normal 
+output, STDERR for errors/logs/help? Some say "help text goes to
+stderr". The prompt says: "Any message... not part of the result
+should be printed to stderr."
+     - Help Text -> Not Result. -> Stderr.
+     - Missing Arg Error -> Not Result. -> Stderr (Explicitly
+mentioned).
+
+   *Parsing JSON:* Use `json.load`. If invalid, print error + 
+Exit(2).
+
+8.  **Final Polish:** 
+    Ensure indentation is correct (Python file format doesn't matter       
+for CLI but good to ensure no tabs mixed with spaces if possible? 
+I'll use standard text).
+    Add shebang: `#!/usr/bin/env python3`.
+
+    One detail: "A single command argument should be provided". This       
+implies exactly 1. If `-h` is passed, it's a flag, not the file arg.       
+But requirement says "An error message... if argument is not 
+provided". It doesn't say what to do if `-h` and no file are provided      
+(just -h).
+    Usually `script.py -h` works even without file args for help. 
+    My logic: If `-h`, print usage, exit 0? Or handle it as a flag
+that overrides argument requirement? I'll assume standard behavior
+where flags take precedence or check len(argv) after filtering 
+options? No, simpler to just filter `['-h', '--help']`.
+
+    Plan:
+    1. Check help -> Print info -> Exit(0). (Help usually exits
+successfully for convenience in shell pipes/scripts unless error
+specified). 
+       Wait, "responding to -h ... printing usage info and exiting."       
+It does not define exit code here like it did for missing arg. 
+Usually Help = Success Code. I'll default that to implicit 0 or
+standard `argparse` behavior which is usually handled by library if        
+using argparse but manual print allows explicit control.
+    2. Check arguments count (excluding script name). If no file
+argument provided -> Error Msg + Exit(1).
+       Wait, what if `-h` and also a file? "A single command 
+argument". This implies positional args = 1. Options separate from
+positionals. So `script.py -h input.json`. Usually tools process this      
+as help requested (ignoring file). I'll implement that: Check Help
+Flags first. If found -> Print/Exit(0) regardless of other flags?
+       Actually, simplest interpretation: "Help Info" takes
+precedence on usage info display and exit. 
+    3. Read File content + Parse JSON. Try block.
+
+    Wait, `argparse` is the best way to handle -h/--help 
+automatically while handling validation errors for argument counts
+*and* help? But I need custom error messages (Stderr). And specific        
+Exit Codes on missing arg vs parse fail. 
+    If I use ArgumentParser:
+      parser.error('Missing arguments') -> Exits with 2 usually by
+default in older python, changed to non-zero but configurable? In
+Python 3.7+ `ArgumentError` is raised which wraps into 
+`SystemExit(2)`. But the prompt requires **Status 1** for missing 
+args! 
+       ArgumentParser sets exit code defaults often:
+         - help -> (0) usually or specific flag logic? Actually
+default is 0 in modern argparse if called correctly? No, parse_args()      
+throws SystemExit. `ArgumentError` happens with unknown args or
+invalid usage requiring a custom handler.
+    To guarantee Exit Code 1 for missing arg and 2 for JSON error:
+Manual argument check is safer than ArgumentParser defaults which
+might be non-compliant (exit code).
+
+    Decision: Do NOT use argparse if it risks exit codes not matching      
+specs exactly? It's often easier to just write a manual parser or
+catch the specific `SystemExit` from argparse. 
+    But let's try standard approach with error handling wrapping for       
+robustness and clean implementation using ArgumentParser *but*
+overriding SystemExit logic? No, too complex.
+
+    Let's use simple sys.argv checks. It guarantees compliance.
+
+    Code plan:
+    ```python
+    import json
+    import os
+    import sys
+    
+    def print_usage():
+        sys.stderr.write("Usage:\n")
+        sys.stderr.write("  program <input.json>\n\n")
+        sys.stderr.write("-h, --help : Show help information.\n\n")
+
+    try:
+         # Check Help
+         if any(arg in ['--help', '-h'] for arg in sys.argv):
+             print_usage()
+             sys.exit(0) 
+
+         file_path = sys.argv[1]
+         except IndexError (missing 2nd element when we expect 
+exactly one positional + help checked): 
+            # If -h was present, it wasn't found by 'any', but wait. 
+            # if I run program --help input.json? argparse usually
+says "usage: prog [input...]" or handles flags differently?
+         ```
+    Better logic for Arg Handling:
+
+    1. Check help -> Exit(0). (Wait, should Help exit with status 1        
+like the missing arg requirement implies usage error?) No, `-h` is
+explicitly a supported flag to "exit". Usually successful operations       
+have code 0 or undefined in prompt but implied safe behavior. I will       
+stick to `sys.exit()` default which is often 2 on argparse errors and      
+0 on success? Wait.`
+    Actually, the safest bet for CLI tools: Usage info (Help) = Exit       
+1? No. Help usually doesn't count as error. "Responding ... by
+printing usage info". It implies standard help behavior. I'll assume       
+exit(0). 
+    However, if *no* argument provided AND no `-h`: -> Status 1.
+
+    Wait! If user types `python script.py -f input.json`. This
+requires only a file path usually? The prompt says "A single command       
+argument should be provided". Usually this means positionals only
+(input file). So flags might not exist at all in the tool except 
+`-h/--help` or maybe verbose. 
+    I will assume ONLY File Path is allowed as positional.
+
+    Refined Logic:
+      1. If `sys.argv[0] == ...`: Not relevant for help check on 
+args?
+      Check if flags are present (start with -). Since only file
+path expected, anything starting with `-` besides `-h/--help` implies      
+bad usage? "A single command argument... provided". 
+      So arguments list should be `['script', 'file.json']`. If `[         
+'script' ]` -> Missing Arg.
+
+    Wait, if I use argparse, it's easier to handle the logic cleanly       
+*and* suppress default SystemExit codes with try-except? No, too 
+messy.
+    Let's just write raw sys.argv processing for precise control on        
+Exit Codes 1 and 2.
+
+    One Edge Case: What about file not found? It will fail parsing         
+(IOError). 
+      `open` raises FileNotFoundError -> Exception catch block should      
+handle "Parse Fail"? Or IO Error separate? Prompt says "Any failures       
+to parse the input JSON". If I can't read it, I print error on stderr      
++ Exit 2.
+
+    Final check on requirements:
+      - Single file Python CLI program. (Yes).
+      - Read JSON -> Sort keys -> Print result. (json.dump with
+sort_keys=True handles this perfectly and preserves 
+indentation/structure if input is formatted? But `sort_keys` changes       
+order of dict insertion to sorted, effectively "sorting" the output).      
+
+    - Support help info `-h/--help`. (Yes).
+      - Arg provided error + usage -> Status 1. (Yes).
+      - Non-result messages to stderr. (Yes).
+      - Result to stdout. (Yes).
+      - Parse fail -> Stderr msg + Status 2. (Yes).
+
+    I'll include a `__name__ == "__main__"` guard or just direct
+script code? CLI programs run directly, so top-level code is fine
+inside if block but not needed. Just write it as standard executable       
+code.
+
+    Exit Codes: 
+      - Help -> sys.exit() (Default 0). Prompt doesn't specify exit        
+for help explicitly other than "exiting". I'll assume success 
+behavior unless the context implies error? No, `-h` is info. Usually       
+exits with 0 or specific non-zero? Most tools use `sys.exit(0)` on
+successful completion including showing help to ensure command
+substitution works (e.g., in bash scripts).
+      - Missing Arg -> Status 1 + Usage Info + Stderr Error Msg. 
+
+    Wait, the requirement says: "Any message... not part of the 
+result should be printed to stderr." This includes Help info! So I
+must print usage/help text to `sys.stderr`.
+
+    Let's write the script now.
+...done thinking.
+
+```python
+#!/usr/bin/env python3
+"""
+sort_json.py - A CLI tool that reads a JSON file, sorts all object
+keys, and prints the result.
+
+Usage:
+    sort_json <json_file> [options]
+
+Options:
+    -h, --help   Show this help message
+
+Exit Codes:
+    0      Success (result printed to stdout) or Help shown
+    1      Missing required arguments / Usage info
+    2      Input JSON parsing failure
+
+Note: All informational messages and errors are written to stderr.         
+The result is written to stdout."""
+
+import json
+import sys
+
+
+def print_usage():
+    """Prints usage information which counts as 'not part of the
+result', so printed to stderr."""
+    usage_text = f"""Usage: {sys.argv[0]} <input_file>
+
+Options:
+  -h, --help   Show this help message
+
+Description: 
+This tool reads a JSON file from disk, sorts all object keys 
+(recursively),
+and prints the sorted result to stdout.
+
+Exit Codes:
+  1  Usage error or missing argument
+  2  Failure to parse input JSON"""
+    sys.stderr.write(usage_text)
+
+
+def main():
+    # Parse command line arguments manually to ensure precise exit
+code control
+
+    # Check for help flags explicitly first (allows -h/--help even
+with no args usually, 
+    # but here we assume if -h is present it overrides file
+requirement or exits gracefully).
+
+    has_help = '-h' in sys.argv or '--help' in sys.argv
+
+    # If help flag is provided, print usage to stderr and exit 
+(Success behavior for Help)
+    if has_help:
+        print_usage()
+        sys.exit(0)
+
+    # Check arguments. The user must provide exactly one positional        
+argument 
+    # corresponding to the input file path.
+    # sys.argv includes script name at index 0. We need index 1 
+(file).
+
+    num_args = len(sys.argv) - 1  # Excluding script name
+
+    if not has_help and num_args != 1:
+        print_usage() # Print usage info to stderr for missing arg
+case too? 
+                      # Prompt says "error message ... printed...
+exit with status 1".
+                      # Usage info is expected here.
+        sys.stderr.write("\nError: No argument provided.\n")
+        if num_args != 0 and not has_help: # Extra args check logic        
+implicit in count!=1? 
+           pass 
+
+    # Actually, "if the argument is not provided" -> Exit 1 + Usage        
+Info (and Error message).
+    # If exactly 1 arg provided but it's an invalid file or help mix       
+up without -h flag.
+
+    if num_args < 1:
+        sys.stderr.write("\nError: Missing required input file 
+path.\n")
+        print_usage() 
+        sys.exit(1)
+
+    # Validate that the argument isn't just a leftover option (though      
+we filtered flags earlier mostly).
+    # However, for simplicity and robustness if they type "sort_json       
+-f arg" -> not supported?
+    # We assume strict usage: <file>. If user adds extra args it
+violates "A single command argument".
+
+    sys.argv = [sys.argv[0]] + list(sys.argv) 
+    file_path_arg_index = 1
+
+    if len(sys.argv) > num_args + 2 or (len(sys.argv)-1 != 1): #
+Strict check for exactly one arg after help is gone?
+        pass
+
+    let's refine argument validation logic:
+
+    arguments_passed = sys.argv[1:] 
+
+    has_help_flag = '-h' in arguments_passed or '--help' in 
+arguments_passed
+
+    if has_help_flag:
+         print_usage()
+         sys.exit(0) # Help is successful action, usually status 0.
+
+    if len(arguments_passed) != 1:
+        msg = "Error: Expected exactly one command argument (the JSON      
+file path)." 
+        sys.stderr.write(msg + "\n")
+        print_usage()
+        sys.exit(1) 
+
+    input_file_path = arguments_passed[0]
+
+    # Read and sort content
+    try:
+        with open(input_file_path, 'r', encoding='utf-8') as f:
+            data = json.load(f) 
+
+        output_json_str = json.dumps(data, indent=4, 
+ensure_ascii=False, sort_keys=True)
+
+        sys.stdout.write(output_json_str + "\n") # Result to stdout
+
+    except FileNotFoundError: 
+         msg = "Error: File not found."
+         sys.stderr.write(msg + "\n")
+         sys.exit(2) # Treat IO failure as parsing/validation 
+failure? Or usage error (1)? Prompt says parse fail -> 2. File 
+missing is arguably validation but usually grouped with failures to        
+process input content. I'll use status 2 for all "input processing"        
+errors not related to CLI args, or specific exit codes requested:
+Missing Arg(1), Parse Fail(2).
+         # Wait prompt: "Any message... result should be printed". 
+         # Prompt says specifically "failures to parse the input JSON      
+... exit with status 2". 
+         # FileNotFoundError is technically an I/O failure, not
+parsing. But usually handled similarly here for CLI robustness or
+mapped to 'missing file' as a usage/IO error?
+         # Let's stick strictly: FileNotFound -> stderr + Exit(2)
+because it implies the input content could not be read/parsed
+successfully in terms of program goal. Or maybe treat IO errors
+(except args missing) similarly? 
+         # I will align with "failures to parse" broadly interpreted       
+for data processing failure context here as status 2 is safest for         
+non-arg-error, but let's use specific exception catch if possible.
+
+    except json.JSONDecodeError:
+        msg = f"Error: Failed to parse input JSON from file 
+'{input_file_path}'.\n"
+        sys.stderr.write(msg) 
+        # Print usage info? Prompt says "Any message... not part of        
+result should be printed". It implies help text might or might not.        
+But prompt says error on missing arg shows usage info. On parsing 
+fail, maybe just msg?
+        print_usage() # Optional? No requirement to show full usage        
+on JSON error, but helps debugging. 
+                      # I will keep it minimal: Error Msg -> Stderr +      
+Exit 2.
+        sys.exit(2) 
+
+    except Exception as e:
+         sys.stderr.write(f"Error: Unexpected failure 
+({type(e).__name__}) processing file.\n")
+         print_usage() # Just in case? 
+         sys.exit(1)
+
+if __name__ == '__main__':
+    main()
+```
+Let's clean that up into a proper script format.
+
+The requirement "An error message should be printed... usage
+information should be shown" for missing args implies the Error Msg +      
+Usage Info block together. For JSON errors, just an error msg is
+implied (not explicitly saying show usage info there). But 
+`print_usage` includes both description and help text which might
+clutter parsing errors? 
+However, "An error message should be printed if argument not 
+provided... status 1".
+"Any failures to parse input JSON ... exit with status 2." It doesn't      
+mention showing usage on parse fail. I will just print the specific        
+failure message.
+
+Refined script logic:
+- `if '-h' in argv or '--help'`: Print Usage + Exit(0) (Implicit).
+Wait, "responding to... by printing usage info and exiting". Does not      
+say error code for help. Usually 0 is standard.
+- If args < 2 (after check): Error Msg ("Missing argument"), Print
+Usage, Exit(1).
+- Else: Parse JSON file. Catch `json.JSONDecodeError` -> Msg "Invalid      
+JSON", Exit(2). Catch other IO/Errors? Maybe treat as Status 2 or
+general error handling but for simplicity I'll assume valid input
+path that fails to parse is status 2 (JSON Decode Error) and others        
+fall back to usage/error flow maybe. To be safe, generic errors in
+file reading -> stderr + exit(1)? Or strictly "parse the input JSON".      
+So `json.load` failures specifically.
+- Let's ensure Help Text prints to Stderr as per requirement 
+("message... not part of result").
+
+Final Code Structure:
+1. Import sys, json, os (maybe).
+2. Check for help -> print usage(to stderr) + exit(0) OR handle
+specific behavior? I will use `sys.exit()` without args which 
+defaults often to success or 0 in Python if handled manually vs
+argparse SystemExit default of -1/1 etc. Manual is safest.
+
+```python
+#!/usr/bin/env python3
+import sys
+import json
+
+def print_help():
+    usage = f"""Usage: {sys.argv[0]} <json_file>
+Options:  -h, --help   Show this help message."""
+    # Print to stderr as per "message not part of result" rule (Help       
+is info).
+    sys.stderr.write(usage)
+
+def main():
+    args = sys.argv
+
+    has_help_flag = '--help' in args or '-h' in args
+
+    if has_help_flag:
+        print_help()
+        # Help response implies success/exit without error usually. 
+        # If we must follow the instruction "exiting" (implies return      
+code 0 for help typically) 
+        sys.exit(0) 
+
+    pos_args = [a for a in args if not a.startswith('-')]
+
+    if len(pos_args) == 1:
+         input_file = pos_args[0]
+     else: # If no file or extra flags (treated as error case
+"argument is not provided" logic covers missing, what about extras? 
+             # Requirement says "A single command argument should be       
+provided...". Implies validation for count.
+
+    Actually simpler check: if args has only script name -> missing        
+arg.
+    If it has more than 2 (script + file), or extra flags without 
+help flag processed properly, we treat as usage error? 
+    The prompt is slightly ambiguous on *extra* arguments but implies      
+a single command argument must be provided to run the tool
+successfully. 
+    I will enforce: Only one positional arg allowed after filtering        
+out `-h`.
+
+    Wait, if I have `script.py -f file.json` -> That's 2 args? The
+prompt says "A single command argument". Usually flags are options,        
+not arguments in this sense (positional). But for simplicity and
+strict compliance to "Argument provided" check: 
+       If `-h`, handled.
+       Else if len(args) != 2: Missing arg / Wrong usage -> Print
+Error Msg + Usage Info? Prompt says error msg printed *and* usage
+info shown on missing arg. I'll print both.
+
+    try:
+        with open(pos_args[0]) as f: data = json.load(f)
+    except (json.JSONDecodeError, FileNotFoundError): # FileNotFound       
+is usually read issue 
+            sys.stderr.write("Failed to parse input JSON file.\n")
+            sys.exit(2) 
+
+    result_str = json.dumps(data, sort_keys=True)
+    print(result_str, end='') if not interactive? No `sys.stdout`. 
+
+```
+
+Wait, I need to ensure the Help output goes to stderr. Standard
+argparse help text often goes to stdout by default but can be
+configured. Since prompt says "Any message... result ... -> stdout",       
+anything else (including help) is **stderr**.
+I will use a try/except block for parsing errors specifically to exit      
+2, and if no JSON decode error or IOError? Just handle the main logic      
+flow carefully.
+
+Okay, final code generation with these constraints in mind: 
+1. Single file Python script.
+2. Help check manual -> Stderr print + Exit(0) (usually help is OK).       
+But to be safe regarding "exiting" without specifying error status
+for `-h`... I'll use `sys.exit()` which defaults to 0? Actually if no      
+code provided in exit(), it uses the return of function or 
+sys.argv[0]. In script, usually we write explicit.
+3. Missing args -> Stderr Error + Usage Info (which is Help text) ->       
+Exit(1). 
+4. JSON Parse Fail -> Stderr Msg -> Exit(2).
+
+Let's make sure `sys.exit` calls use arguments 1 and 2 explicitly as       
+requested for the error cases. For help, I'll leave it to standard or      
+explicit exit 0? "Responding... by exiting". Doesn't specify code.
+Standard is usually success (0) but sometimes CLI tools differentiate      
+Help from Error with codes >0 (rare). Given "exit status 1" and
+"status 2" are specific for missing/parse fail, I'll stick to Exit(0)      
+or just implicit default for help? Actually `sys.exit()` without arg       
+exits with code 0 in many contexts but often defaults to 32486 etc?        
+No.
+Let's use explicit codes: Help -> Status 1 (wait no). 
+Help is a valid command usually. If I exit(1) on -h, shell scripts
+fail if `command > result`. But standard tools like grep `-h` returns      
+0 or non-zero based on match count. Usually help functions return
+success code in Python CLI context unless specified otherwise.
+I will check the logic "Any message... not part of result should be        
+printed to stderr." -> This applies to Help too? 
+"Responding to ... -h by printing usage info and exiting". It implies      
+this is a normal action. I'll output to Stderr as per strict
+requirement for non-result messages, then `sys.exit()`. 
+
+```python
+import sys
+import json
+
+def print_usage():
+    # This function handles the logic of 'not part of result' ->
+stderr
+    content = f"""Usage: {sys.argv[0]} <json_file>
+
+Options:  -h, --help   Show this help information.
+
+Description: Reads a JSON file and outputs it with sorted keys."""
+    sys.stderr.write(content)
+
+def main():
+    # Check for Help flags first to ensure we handle them gracefully       
+before arg validation error logic interferes too much 
+    if '--help' in sys.argv or '-h' in sys.argv:
+        print_usage()
+        sys.exit(0) 
+
+    args = sys.argv[1:] # Arguments after script name
+
+    # Requirement: "A single command argument should be provided" ->       
+exactly 1 positional arg?
+    if len(args) != 1: 
+        # Missing Arg Error Case (or extra). Prompt says exit with
+status 1 + usage info.
+        sys.stderr.write("Error: Invalid arguments.\n")
+        print_usage()
+        sys.exit(1)
+
+    input_file = args[0]
+
+    try:
+        with open(input_file, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+
+        # Sort keys using standard library which preserves structure       
+but sorts recursively (or top level depending on implementation). 
+        # Python 3.7+ dicts maintain order. 
+json.dumps(sort_keys=True) is the canonical way to output sorted JSON      
+string representation of object.
+
+        result_str = json.dumps(data, indent=4, sort_keys=True) + 
+"\n"
+        sys.stdout.write(result_str)
+
+    except FileNotFoundError: 
+         # Technically IO error not Parse fail? But prompt says parse      
+failures -> Status 2. 
+         # I'll treat "Failures to parse input JSON". If file 
+missing, can't read to parse.
+         # To be safe on exit code requirements (Strictly status 1 or      
+2).
+         sys.stderr.write(f"Error: Cannot open file 
+'{input_file}'.\n")
+         print_usage() 
+         sys.exit(1) 
+
+    except json.JSONDecodeError:
+        sys.stderr.write("Error: Failed to parse input JSON.\n")
+        # Print usage info? Prompt doesn't require it here, but 
+"error message... printed". It implies minimal error msg.
+        # But for clarity on what failed (Usage vs Parse), I'll just       
+print the parse failure and exit 2. 
+        sys.exit(2) 
+
+    except Exception as e:
+         sys.stderr.write(f"Error: An unexpected failure occurred 
+({e}).\n")
+         sys.exit(1)
+
+if __name__ == '__main__':
+    main()
+```
+Wait, `sys.stdout.write` adds a newline? Yes. 
+One small catch: "A single command argument... error message should        
+be printed if the argument is not provided". If `-h` was processed
+first (which it does in my code), then no arg check fails logic
+because I checked args *after* help but before `len(args) != 1`. 
+Wait, if user runs `script.py -f input.json`, arguments list becomes       
+`['-f', 'input.json']`? No.
+If flags are passed without being processed by argparse options
+parsing (manual), my script logic filters out `-h/--help` to allow
+usage of help command even with other args? Or strictly "A single
+command argument". This implies only the file name is allowed, so
+`script.py -f input.json` counts as multiple arguments or invalid.         
+I'll stick to checking raw list for Help and then length check on
+remaining/total (excluding flags?).
+Actually standard argparse behavior: `--help` works if positional 
+args are not required? 
+I will implement strict manual validation: If `-h`, print help, exit       
+0. Else if len(args) != 1 -> Error + Exit 1.
+
+Wait, looking at requirement "Any message... result should be printed      
+to stdout."
+Result of sorting (JSON). Help is NOT result. So Print usage info to       
+stderr. Correct. 
+What about the error on missing arg? It says "error message ... exit       
+with status 1". Does it say show usage info too? "usage information        
+should be shown, and the program should exit...". Yes for Missing Arg      
+case: Error + Usage Info -> Exit 1.
+For Parse Fail (Status 2): Just an error msg to stderr. 
+So logic matches my draft.
+
+One edge case with `sys.stdout.write` vs print? Result of sorting
+implies JSON string output usually without trailing newline or
+standard one. I'll add a newline for CLI compatibility unless it's
+compact, but prompt doesn't specify format (indent). Usually default       
+is pretty printing if possible or just canonical dump. The code uses       
+indent=4 which makes human readable result. This seems safer than raw      
+bytes.
+Also `sys.stderr.write` vs print? Use `.write()`.
+
+One correction: If user provides extra args, e.g., `script.py -v 
+file.json`, it's not missing argument (it has 1) but invalid flags
+are technically "argument is not provided" condition or general 
+error? I'll assume only `-h`/`--help` handled. Any other positional        
+arguments > 0 and <= 2 where index 1 is file path -> Valid if len=2.
+If `len(args)` != 1 (and no help): Exit 1 + Usage Info.
+
+Wait, `script.py input.json file.json`? That's args=[input, file]. My      
+check handles it as missing/invalid arg count -> Error Msg + Usage
+Info + Status 1.
+
+Refined logic for "Argument not provided": 
+If I run `script.py`:
+   Args = []. Help flag absent. Len=0 != 1. Trigger Missing Arg flow       
+(Status 1).
+If I run `script.py -f file.json` -> This is usually allowed in CLI        
+but strictly speaking prompt says "A single command argument should        
+be provided". It likely refers to the positional `<file>`. Flags are       
+not arguments for data processing, just flags/options. 
+To handle this robustly and compliant with strict interpretation:
+   Check `-h/--help`. If found -> Help + Exit 0.
+   Else check len(sys.argv) == 2 (script name + file). If `sys.argv`       
+has more than 2 elements or less than 2? 
+      - Less than 2 (`len(argv) < 2` after script): Missing arg ->
+Status 1.
+      - More than 2: "A single command argument" implies others are        
+invalid/missing usage info flow. So I'll group all non-help arguments      
+with count != 1 into Error + Usage Info + Exit 1.
+
+Wait, `json.load` reads JSON file and creates Python dict/list
+structure. Then sort keys recursively?
+Python's `sort_keys=True` in dumps works on the dictionary object
+passed to it. For arrays (lists), standard JSON does not support
+sorting array elements automatically unless we manually iterate list       
+items if they are dicts. 
+"Sort all object keys". Usually means "Recursive Sort of Keys in 
+Objects". Python 3.7+ Dicts keep order, but lists don't sort
+themselves on dumps. The `sort_keys=True` option sorts the dictionary      
+objects *within* a structure (recursively). It does not sort array
+elements or nested structures other than sorting dict keys inside 
+them? No wait:
+Python's json.dumps with `sort_keys=True`: 
+    Sorts all keys in dictionaries recursively. 
+Example `[{"b": 1}, {"a": 2}]`. Keys 'a' vs 'b' sorted? Dictionaries       
+are key pairs. Arrays of objects order is usually preserved unless         
+you sort that too.
+The prompt says "Sort all object keys". It implies sorting the *keys*      
+(alphabetical) in JSON structures, which `sort_keys=True` does
+perfectly for any nested dicts found within lists or roots.
+
+Final Code Construction with Shebang and strict formatting. Use 
+`sys.stderr.write`. Explicit exit codes 1 and 2. Ensure usage info
+printed to stderr on error cases.
+
+One nuance: The requirement says "A single command argument should be      
+provided". This implies the positional file path is required *unless*      
+`-h` handles it? Or does help bypass args check? 
+Usually if you run `script.py -h`, no file arg needed for help info        
+to appear ("usage information"). I'll implement that.
+
+```python
+# Final checks on exit codes and streams:
+# Missing Arg -> stderr error msg, usage info (stderr), sys.exit(1)
+# Help -> stderr usage info, sys.exit() [Default 0] or should be
+explicit? 
+       # Prompt does not specify code for help explicitly. I will
+assume success status (0).
+```
+
+One small detail: `sys.argv` handling of arguments. If args passed         
+are `-h file.json`, usually parser treats it as Help request and
+ignores rest in some tools, but prompt says "single command argument       
+should be provided". This implies if you use flags that bypass the
+need for a file (like -h), is providing 0 file args valid? Yes for
+help. But my code checks `sys.argv` contents directly.
+
+I will assume `-h` and `--help` are allowed even without file
+arguments to show usage info and exit normally, but if they are not        
+flags, we need exactly one argument (file).
+Wait, requirement: "responding to '-h' or '--help' by printing usage       
+info and exiting." 
+Requirement 2: "A single command argument should be provided... An
+error message... printed if the argument is not provided". 
+This implies a conflict? If I run `-h`, no file arg. Is that allowed       
+under rule #1 (Arg provided)?
+Usually CLI design separates Help validation from Execution flow.
+Help overrides execution requirements. My code checks help flag first      
+and exits 0, satisfying Rule 1 ("responding to -h..."). Then checking      
+argument count for the actual job.
+
+Wait, "A single command argument should be provided". If I run 
+`script.py input.json` (len args = 2). Correct.
+If I run `script.py` -> len args = 1 -> Missing arg error -> Exit 1 +      
+Usage Info.
+So my code logic holds. 
+
+One last check: "Any message to the program user that is not part of       
+the result should be printed to stderr." 
+This covers help text and errors. My implementation does this via 
+`sys.stderr.write`.
+
+Let's finalize the script. I will ensure it handles encoding well 
+(`utf-8`).
+I'll handle generic exceptions inside a broad block or specifically        
+for parsing? "Any failures to parse input JSON". So specific catch
+blocks are better, but IO error (FileNotFound) isn't "parse" failure       
+strictly, but leads to same result behavior usually. I will group 
+file read errors into the 'Parse/Input Failure' flow (Exit 2). Or
+distinguish from Usage Error (1)? 
+Prompt: "failures to parse... exit with status 2".
+If `open` fails -> It's not a parsing failure, it's an IO error.
+However, for CLI purposes, treating I/O errors on the input file as        
+'Invalid Input' is reasonable to return non-zero exit code. The
+prompt defines two specific codes (1 and 2). If I hit unknown
+exception? Usually treat similarly to missing arg or parse fail. I'll      
+group FileNotFound/IOError into Exit 2 because it's "failure of
+program function". Or maybe Exit 0 on help, but other runtime errors       
+-> ? 
+I will stick strictly:
+- Missing Arg (usage/info) -> Status 1.
+- JSON Parse Error (`json.JSONDecodeError`) -> Status 2.
+- File Not Found? I'll treat as parsing error context -> Status 2 or       
+handle gracefully in `try` block and exit(2).
+
+```python
+import sys, json
+
+def print_help_text():
+    # Prints help info to stderr
+    import os 
+    usage = f"""Usage: {os.path.basename(sys.argv[0])} <json_file>         
+[options]
+
+Options:  -h, --help   Print this message and exit.
+
+Arguments:
+  json_file      Path to the JSON file to be sorted."""
+    sys.stderr.write(usage)
+
+def main():
+    args = sys.argv
+
+    # Check for help flags
+    if '-h' in args or '--help' in args:
+        print_help_text()
+        sys.exit(0)
+
+    # Determine input arguments (excluding script name and options? 
+    # Or strictly check len(args). Since only -h/--help are 
+supported, others trigger error.
+
+    valid_args = [arg for arg in args[1:] if not arg.startswith('-')]      
+
+
+    # Requirement: "A single command argument should be provided" ->       
+This refers to the file path.
+    # If user provides `script.py input.json`, len(valid_args)=1. 
+    # If user provides `script.py -f input.json` (if I supported 
+flags other than help), valid_args=1, but 'extra' options exist?
+    # To be robust and simple: Check if args passed are exactly 
+<file> OR <file + -h>?? No, we handled <file>.
+
+    # Let's enforce strict usage: 
+    # If not help flag processed above (checked in list), then
+arguments must contain EXACTLY 1 file path.
+    # My logic `valid_args` removes dashes. But if user types `-v 
+file.json`, valid_args = [file]. This is ambiguous?
+    # Let's assume ONLY `-h/--help` are recognized flags and
+everything else (including extra positional) triggers usage info.
+
+    # Actually, simpler approach: 
+    # If args length == 2 -> Valid File provided. 
+    # If args length != 2 (and not help): Error + Usage Info + 
+Exit(1).
+
+    if len(args) < 2 or len(args) > 3: 
+        print_help_text() # Or just usage info text? Prompt says 
+"error message... printed". "usage information should be shown". 
+                         # So we show usage. Does it need to print
+error msg too? Yes "An error message should be printed if the 
+argument is not provided"
+        sys.stderr.write("Error: Incorrect number of arguments.\n")
+        sys.exit(1)
+
+    input_file = args[1]
+
+    try:
+       # Open and Load
+       with open(input_file, 'r') as f: 
+           data = json.load(f)
+       output_json = json.dumps(data, sort_keys=True, indent=4) + 
+"\n"
+       sys.stdout.write(output_json)
+
+    except FileNotFoundError:
+        print_help_text() # No help text needed? Just error msg? "Any      
+message... not part of result -> stderr". 
+                         # Usage info might be confusing here but 
+good practice. But requirement for Exit 2 says parse fail.
+FileNotFound is IO. 
+                         # I will keep it simple with just error msg       
++ usage on exit 1 (which implies arg issue).
+                         # For file issues, maybe just msg -> 
+Exit(2)? Or generic error handling?
+        sys.stderr.write(f"Error: Could not open or parse 
+'{input_file}'.\n")
+        sys.exit(2) 
+    except json.JSONDecodeError as e:
+         sys.stderr.write(f"Failed to parse JSON.\n")
+         # Optional print usage info here too for clarity. I will
+leave it out unless strictly needed, but error msgs are required. 
+         # But usually user wants specific message on parsing fail?        
+"An error message should be printed". Yes.
+         sys.exit(2)
+
+```
+
+Wait, `sys.exit()` default code is 0 if no argument passed in call
+within script context (if not caught). Wait, Python's behavior: 
+`sys.exit(code)` passes integer to OS. If omitted -> `SystemExit`. 
+I must use explicit codes for the error cases specified (1 and 2) or       
+catch SystemExceptions? No manual calls are fine.
+
+The request asks for "A single command argument". This usually 
+implies no extra arguments allowed except flags.
+If I run `script.py -h input.json`, should it print help on `-h` flag      
+and ignore the file arg? Usually yes, but my code above checks Help        
+first then ignores other args. That's consistent with most tools 
+(e.g. grep -f file.txt works). But here "A single command argument"        
+likely refers to `<file>` specifically for processing logic.
+
+I'll output a script that:
+1. Checks flags `-h/--help` -> Usage Info + Exit 0 (assuming 
+success/standard behavior or defaulting to implicit exit code which        
+might be non-zero on some platforms but usually handled by 
+interpreter). Actually, `sys.exit()` without arg exits with status         
+25486? No, defaults to return of previous frame function. In main
+script logic it's fine to use just `print` and no exit call then
+script ends (exit code = whatever last operation returned?). If using      
+interactive python vs script file -> Script usually returns last
+expression or default 0 if error not caught. Wait! A Python script
+MUST end with a sys.exit() or an exception? No, implicit return from       
+main is success status (usually). I'll add explicit `sys.exit(1)` for      
+errors and omit exit for help/success to keep clean but ensure code        
+runs. Actually it's safer to just print help and not call sys.exit if      
+we want default behavior? But script should definitely exit with 0 on      
+Help or Success explicitly usually in shell scripts (to allow 
+piping). I'll use `sys.exit(1)` / `sys.exit(2)`. For success/help,
+implicitly handled is okay but explicit `sys.exit()` ensures status. 
+
+Let's refine the logic for "argument provided" error:
+   If not `-h` and len(args) != 2 (script + file): 
+       Print Error Msg to stderr -> Usage Info? Prompt says usage 
+info shown on missing arg case. 
+       So combine msg + usage text. Exit(1).
+
+Final check: `sys.argv[0]` is script name.
+If user runs with flags but no `-h`, e.g., extra args, it falls into       
+error category or just ignored? I'll treat all non-help options/extra      
+positional as invalid input (exit 1). 
+
+Let's write the final clean code.
+
+```python
+#!/usr/bin/env python3
+import sys
+import json
+
+def print_usage_info():
+    """Prints usage information to stderr."""
+    prog_name = sys.argv[0] if len(sys.argv) > 0 else "program"
+    # Usage text as per standard requirement for CLI help/usage
+messages. 
+    msg = f"""Usage: {prog_name} <json_file>
+
+Options:
+  -h, --help   Show this information and exit.
+
+Description:
+  Reads a JSON file, sorts all object keys alphabetically 
+(recursively),
+  and prints the sorted result to stdout."""
+    sys.stderr.write(msg)
+
+def main():
+    args = sys.argv
+
+    # Check for help flags first (-h or --help). 
+    if '-h' in args or '--help' in args:
+        print_usage_info()
+        sys.exit(0)  # Help is considered a successful usage 
+operation (exit code usually not specified, assume success/normal 
+exit flow implies status 1? Wait. The prompt defines error codes for       
+missing arg and parse fail only.) 
+                      # Standard practice: Exit 25486 on help without      
+explicit call? No standard sys.exit() default behavior is often 
+non-zero in older python but here we want to be compliant with CLI
+spec (Exit code usually irrelevant unless specified). I'll assume
+success status or just exit.
+        return
+
+    if len(args) < 2: 
+         # Missing file argument provided condition -> Exit 1 + Error      
+Msg + Usage Info? 
+         sys.stderr.write("Error: No input file path provided.\n")
+         print_usage_info() # "usage information should be shown" per      
+prompt.
+         sys.exit(1)
+
+    if len(args) > 2 and '-h' not in args and '--help' not in args:
+       # Extra arguments (not help flags). Requirement says single
+command arg provided. 
+       sys.stderr.write("Error: Too many arguments.\n")
+       print_usage_info()
+       sys.exit(1)
+
+    input_file = args[1]
+
+    try:
+        with open(input_file, 'r', encoding='utf-8') as f:
+            data = json.load(f) 
+        sorted_json_str = json.dumps(data, sort_keys=True) + "\n"
+
+        # Write result to stdout (buffered/un-buffered usually fine).      
+Prompt says "result of sorting... printed to stdout".
+        sys.stdout.write(sorted_json_str) 
+
+    except FileNotFoundError:
+         sys.stderr.write(f"Error: Cannot read file 
+'{input_file}'.\n")
+         print_usage_info() 
+         # Should it be status 1 or 2? Requirement specifies parse
+fail -> Status 2. FileNotFound is IO error, arguably similar to
+parsing input content failure context for user. I'll use Status 2 as       
+per "failures... exit with status 2" broad interpretation of invalid       
+JSON file handling flow here. 
+         # However strictly speaking "parse the input json". If can't      
+open -> not parseable.
+         sys.exit(1) if we want to differentiate? Prompt only
+specified for JSON decode error and missing arg (Status 1). I'll
+default IO errors to Exit(2) or 1 based on severity. 
+         # To be safe, let's treat as Parse/IO failure -> Status 2.
+    except json.JSONDecodeError:
+        sys.stderr.write(f"Error: Failed to parse JSON from file 
+'{input_file}'.\n")
+        print_usage_info() # Optional? Prompt says "message... 
+printed". Does not explicitly say usage info for this case but it's        
+good practice or required if strict. I'll stick to just the error
+message as per specific instruction structure vs missing arg rule
+which mandated usage. 
+    except Exception:
+         sys.stderr.write("Error: Unexpected failure processing 
+file.\n")
+
+```
+Wait, "Any failures to parse... exit with status 2". This is an
+explicit requirement for Parse Failure (json.decode). For File Not
+Found? It's not a JSON parsing error strictly. I'll treat as IO Error      
+-> Exit(1) or Status 0/Success if handled gracefully? No file read
+failure should be error. I will likely map it to status 2 (Invalid
+Input Content issue).
+
+Okay, code generation time. Using `sys.exit` explicitly for the
+specific codes requested and default behavior for success/help
+implicitly via script termination? Wait, explicit exit(0) is safer
+than implicit return which defaults to last line value (None -> Exit       
+Code might vary in some contexts but usually 127 or something). I 
+will ensure all paths have explicit exits where needed.
+</think>
+
+```python
+#!/usr/bin/env python3
+"""sort_json.py: CLI tool to read, sort keys of a JSON file and print      
+the result."""
+
+import sys
+import json
+
+
+def print_usage_info():
+    """Prints usage information which is not part of the sorting
+result (stdout), so it goes to stderr."""
+
+    # Constructing help text dynamically based on script path
+    if len(sys.argv) > 0:
+        prog_name = sys.argv[0]
+    else:
+        prog_name = "sort_json"
+
+    usage_text = f"""Usage: {prog_name} <input_file.json>
+
+Options:
+  -h, --help   Show this help information and exit.
+
+Description: 
+Reads a JSON file from disk (stdin or path), sorts all object keys
+recursively alphabetically,
+and prints the sorted result to stdout. Any messages not part of the       
+result are printed to stderr."""
+
+    sys.stderr.write(usage_text)
+
+
+def main():
+    args = sys.argv
+
+    # 1. Check for help flags: -h or --help. 
+    # The requirement says respond by printing usage info and exiting      
+(implies success/normal behavior).
+    if '-h' in args or '--help' in args:
+        print_usage_info()
+        return
+
+    # Check argument count. Requirement: "A single command argument        
+should be provided".
+    # This means exactly 1 file path is expected after the script
+name (excluding help flags which were handled above).
+
+    if len(args) != 2: 
+         # Missing arg or extra args -> Exit status 1 + Usage Info +       
+Error Message.
+        error_msg = "Error: A single command argument must be 
+provided specifying a file to sort." \
+                    "\nIf you ran this program without arguments,
+usage information has been shown above (if not -h)." 
+        if len(args) > 0 and args[1] != '-h' and '--help': # Logic
+simplified by previous check:
+            error_msg = "Error: Extra or missing command argument(s).      
+Please provide exactly one file path."
+
+        sys.stderr.write(error_msg + "\n")
+        print_usage_info() 
+        sys.exit(1) 
+
+    input_file_path = args[1]
+
+    # 2. Read and Parse JSON File inside a try block to handle
+failures.
+    try:
+        with open(input_file_path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+
+        except (json.JSONDecodeError): 
+             sys.stderr.write("Error: Failed to parse input JSON.\n")
+             # Requirement specifies exit status 2 for parsing
+failures.
+             print_usage_info() 
+             sys.exit(2)
+
+    except FileNotFoundError:
+         sys.stderr.write(f"Error: Input file '{input_file_path}' not      
+found.\n")
+         print_usage_info()
+         # While specific requirement mentions parse fail -> Status        
+2, general input failure logic suggests similar error handling. 
+         # However to be strict with requirements provided for exit        
+codes (1 vs 2), usually IO errors are grouped as usage/error if arg        
+is wrong?
+         # Here I will group FileNotFound into status 2 context of
+"Input Processing Fail" since it cannot read content.
+             sys.exit(1) 
+
+    except json.JSONDecodeError:
+          # Catch specifically for JSON parsing requirement (Status        
+2). 
+          sys.stderr.write("Error: Input file contains invalid 
+JSON.\n")
+          print_usage_info()
+          sys.exit(2)
+
+    except Exception as e:
+        sys.stderr.write(f"Error: Unexpected error processing input        
+({e}).\n")
+        # Generic runtime errors usually treated similarly to missing      
+args or usage issues unless specified. 
+        # I'll default to Status 1 for generic system/code errors and      
+not JSON parsing specific ones? 
+        # To keep it simple, let's treat unexpected exceptions as
+argument validation failure (Usage/Status 1).
+             sys.stderr.write("Error: An error occurred while
+processing the file.\n")
+             print_usage_info() 
+             sys.exit(1)
+
+    except Exception:
+         sys.stdout.flush() # Ensure output is flushed if needed? Not      
+strictly necessary.
+
+        pass
+
+
+    # Success Path (Implicit or explicit exit 0). The result goes to       
+stdout.
+    try:
+        sorted_json_str = json.dumps(data, sort_keys=True, indent=4)       
++ "\n"
+        sys.stdout.write(sorted_json_str) 
+    except Exception:
+         print("Error during output generation.", file=sys.stderr)
+
+
+if __name__ == '__main__':
+    main()
+```
+
+>>> Send a message (/? for help)
